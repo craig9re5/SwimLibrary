@@ -5,12 +5,10 @@ interface Props {
     | "bilibili"
     | "bookmark"
     | "book-open"
-    | "check"
     | "chevron-left"
     | "chevron-right"
     | "clock"
     | "close"
-    | "database"
     | "download"
     | "file-text"
     | "github"
@@ -45,13 +43,10 @@ const paths: Record<Props["name"], string> = {
     '<path d="M6 4.75A1.75 1.75 0 0 1 7.75 3h8.5A1.75 1.75 0 0 1 18 4.75V21l-6-3.6L6 21Z"/>',
   "book-open":
     '<path d="M2.5 5.5A3.5 3.5 0 0 1 6 2h5v17H6a3.5 3.5 0 0 0-3.5 3.5Z"/><path d="M21.5 5.5A3.5 3.5 0 0 0 18 2h-5v17h5a3.5 3.5 0 0 1 3.5 3.5Z"/>',
-  check: '<polyline points="20 6 9 17 4 12"/>',
   "chevron-left": '<path d="m15 18-6-6 6-6"/>',
   "chevron-right": '<path d="m9 18 6-6-6-6"/>',
   clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
-  database:
-    '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
   download:
     '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   "file-text":

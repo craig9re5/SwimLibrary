@@ -1,5 +1,5 @@
 ---
-import "../styles/global.css";
+import "../styles/base.css";
 import Footer from "../components/Footer.astro";
 import Header from "../components/Header.astro";
 import SearchModal from "../components/SearchModal.astro";
@@ -47,7 +47,12 @@ const darkThemeColor = isReaderPage ? "#111b2c" : "#0b1220";
 ---
 
 <!doctype html>
-<html lang={isClosed ? "en" : "zh-CN"} class:list={{ "fixed-dark-page": isAboutPage }}>
+<html
+  lang={isClosed ? "en" : "zh-CN"}
+  class:list={{ "fixed-dark-page": isAboutPage }}
+  data-light-theme-color={lightThemeColor}
+  data-dark-theme-color={darkThemeColor}
+>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width" />
@@ -61,58 +66,34 @@ const darkThemeColor = isReaderPage ? "#111b2c" : "#0b1220";
     <link rel="apple-touch-icon" href={`${import.meta.env.BASE_URL}favicon.svg?v=4`} />
     {!isClosed && <link rel="manifest" href={`${import.meta.env.BASE_URL}manifest.webmanifest?v=4`} />}
     <title>{pageTitle}</title>
-    <script is:inline define:vars={{ lightThemeColor, darkThemeColor, baseUrl: import.meta.env.BASE_URL }}>
+    <script is:inline>
       (() => {
-        // Register Service Worker for PWA
-        if ("serviceWorker" in navigator && window.location.protocol.startsWith("http")) {
-          window.addEventListener("load", () => {
-            const swUrl = (baseUrl.replace(/\/+$/, "") + "/sw.js").replace(/^\/\//, "/");
-            navigator.serviceWorker.register(swUrl).catch((err) => {
-              console.warn("[SW] Registration error:", err);
-            });
-          });
-        }
-
-        const paintMeta = (theme) => {
-          document
-            .querySelector('meta[name="theme-color"]')
-            ?.setAttribute(
-              "content",
-              theme === "dark" ? darkThemeColor : lightThemeColor,
-            );
-        };
-
+        const d = document.documentElement;
+        const lt = d.dataset.lightThemeColor || "#eaf1f5";
+        const dt = d.dataset.darkThemeColor || "#0b1220";
+        const paint = (t) =>
+          document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? dt : lt);
         try {
-          const media = window.matchMedia("(prefers-color-scheme: dark)");
-          const resolve = (pref) =>
-            pref === "light" || pref === "dark"
-              ? pref
-              : media.matches
-                ? "dark"
-                : "light";
-          const apply = (pref) => {
-            const theme = resolve(pref);
-            document.documentElement.dataset.theme = theme;
-            document.documentElement.dataset.themePref = pref;
-            paintMeta(theme);
+          const m = matchMedia("(prefers-color-scheme: dark)");
+          const pref = () => {
+            const s = localStorage.getItem("shiyue-theme");
+            return s === "light" || s === "dark" ? s : "system";
           };
-          const storedPref = () => {
-            const saved = localStorage.getItem("shiyue-theme");
-            return saved === "light" || saved === "dark" ? saved : "system";
+          const apply = (p) => {
+            const t = p === "system" ? (m.matches ? "dark" : "light") : p;
+            d.dataset.theme = t;
+            d.dataset.themePref = p;
+            paint(t);
           };
-
-          apply(storedPref());
-
-          media.addEventListener("change", () => {
+          apply(pref());
+          m.addEventListener("change", () => {
             try {
-              if (storedPref() === "system") {
-                apply("system");
-              }
+              if (pref() === "system") apply("system");
             } catch {}
           });
         } catch {
-          document.documentElement.dataset.theme = "light";
-          document.documentElement.dataset.themePref = "system";
+          d.dataset.theme = "light";
+          d.dataset.themePref = "system";
         }
       })();
     </script>
@@ -134,92 +115,8 @@ const darkThemeColor = isReaderPage ? "#111b2c" : "#0b1220";
       )
     }
 
-
-    {!isClosed && <script is:inline define:vars={{ lightThemeColor, darkThemeColor }}>
-      (() => {
-        const root = document.documentElement;
-
-        const resolve = (pref) => {
-          if (pref === "light" || pref === "dark") return pref;
-          try {
-            return window.matchMedia("(prefers-color-scheme: dark)").matches
-              ? "dark"
-              : "light";
-          } catch {
-            return "light";
-          }
-        };
-
-        const syncChoices = (pref) => {
-          document.querySelectorAll("[data-theme-choice]").forEach((button) => {
-            button.setAttribute(
-              "aria-pressed",
-              String(button.dataset.themeChoice === pref),
-            );
-          });
-        };
-
-        const syncToggles = (pref) => {
-          let label = "当前：跟随系统，点击切换为日间模式";
-          if (pref === "light") label = "当前：日间模式，点击切换为夜间模式";
-          else if (pref === "dark") label = "当前：夜间模式，点击恢复跟随系统";
-          document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
-            button.setAttribute("aria-label", label);
-            button.setAttribute("title", label);
-          });
-        };
-
-        const setTheme = (choice) => {
-          const pref = choice === "light" || choice === "dark" ? choice : "system";
-          try {
-            if (pref === "system") {
-              localStorage.removeItem("shiyue-theme");
-            } else {
-              localStorage.setItem("shiyue-theme", pref);
-            }
-          } catch {}
-          const theme = resolve(pref);
-          root.dataset.theme = theme;
-          root.dataset.themePref = pref;
-          document
-            .querySelector('meta[name="theme-color"]')
-            ?.setAttribute(
-              "content",
-              theme === "dark" ? darkThemeColor : lightThemeColor,
-            );
-          syncChoices(pref);
-          syncToggles(pref);
-        };
-
-        document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
-          button.addEventListener("click", () => {
-            const currentPref = root.dataset.themePref || "system";
-            const nextPref =
-              currentPref === "system"
-                ? "light"
-                : currentPref === "light"
-                  ? "dark"
-                  : "system";
-            setTheme(nextPref);
-          });
-        });
-
-        document.querySelectorAll("[data-theme-choice]").forEach((button) => {
-          button.addEventListener("click", () => setTheme(button.dataset.themeChoice));
-        });
-
-        syncChoices(root.dataset.themePref || "system");
-        syncToggles(root.dataset.themePref || "system");
-
-        const markReady = () => root.classList.add("theme-ready");
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => requestAnimationFrame(markReady));
-          // 后台标签页里 rAF 可能一直不触发，用定时器兜底（markReady 幂等）
-          setTimeout(markReady, 300);
-        } else {
-          markReady();
-        }
-      })();
-    </script>}
+    <script>
+      import "../scripts/theme";
+    </script>
   </body>
 </html>

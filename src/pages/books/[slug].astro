@@ -1,4 +1,5 @@
 ---
+import "../../styles/book.css";
 import { render } from "astro:content";
 import BookCover from "../../components/BookCover.astro";
 import Icon from "../../components/Icon.astro";
@@ -175,38 +176,37 @@ const bookStats = calculateBookStats(chapters);
   </main>
 
   <script>
-    import { generateEpub, renderChapterPrintHtml } from "../../lib/epub";
     import { withBase } from "../../lib/paths";
+    import {
+      STORAGE_KEYS,
+      readStorageJson,
+      writeStorageJson,
+      type StoredProgress,
+    } from "../../lib/storage";
 
-    const progressKey = "shiyue-progress";
-    const favoritesKey = "shiyue-favorites";
-    const readJson = (key: string, fallback: any) => {
-      const raw = localStorage.getItem(key);
-      if (!raw) return fallback;
-      try {
-        return JSON.parse(raw) ?? fallback;
-      } catch {
-        return fallback;
-      }
+    const escapeMap: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
     };
-
-    const escapeHtml = (s: string) =>
-      (s || "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m] || m));
+    const escapeHtml = (s: string) => (s || "").replace(/[&<>"']/g, (m) => escapeMap[m] || m);
 
     const readButton = document.querySelector<HTMLAnchorElement>("[data-primary-read]");
     const slug = readButton?.dataset.bookSlug;
-    if (slug) {
-      const progress = readJson(progressKey, {});
+    if (slug && readButton) {
+      const progress = readStorageJson<StoredProgress>(STORAGE_KEYS.PROGRESS, {});
       const saved = progress[slug];
 
-      if (saved?.href && readButton) {
+      if (saved?.href) {
         readButton.href = withBase(saved.href);
         const labelEl = readButton.querySelector("[data-primary-read-label]");
-        if (labelEl) labelEl.textContent = "继续阅读 · " + saved.chapterTitle;
+        if (labelEl) labelEl.textContent = `继续阅读 · ${saved.chapterTitle}`;
       }
 
       const favoriteButton = document.querySelector<HTMLButtonElement>("[data-favorite-button]");
-      const favorites = new Set<string>(readJson(favoritesKey, []));
+      const favorites = new Set<string>(readStorageJson<string[]>(STORAGE_KEYS.FAVORITES, []));
       const renderFavorite = () => {
         if (!favoriteButton) return;
         const active = favorites.has(slug);
@@ -219,15 +219,13 @@ const bookStats = calculateBookStats(chapters);
       favoriteButton?.addEventListener("click", () => {
         if (favorites.has(slug)) favorites.delete(slug);
         else favorites.add(slug);
-        try {
-          localStorage.setItem(favoritesKey, JSON.stringify(Array.from(favorites)));
-        } catch {}
+        writeStorageJson(STORAGE_KEYS.FAVORITES, Array.from(favorites));
         renderFavorite();
       });
 
       renderFavorite();
 
-      // --- Export Handlers (On-demand data fetching) ---
+      // --- Export Handlers (On-demand data & code-split EPUB generator) ---
       const exportEpubBtn = document.querySelector<HTMLButtonElement>("[data-export-epub]");
       const exportMdBtn = document.querySelector<HTMLButtonElement>("[data-export-md]");
       const printBtn = document.querySelector<HTMLButtonElement>("[data-print-book]");
@@ -258,7 +256,6 @@ const bookStats = calculateBookStats(chapters);
 
       // Export Markdown
       exportMdBtn?.addEventListener("click", async () => {
-        if (!exportMdBtn) return;
         exportMdBtn.disabled = true;
         const originalText = exportMdBtn.innerHTML;
         exportMdBtn.innerHTML = "<span>正在导出...</span>";
@@ -286,15 +283,17 @@ const bookStats = calculateBookStats(chapters);
         }
       });
 
-      // Export EPUB using bundled generator
+      // Export EPUB (lazy-loaded on click)
       exportEpubBtn?.addEventListener("click", async () => {
-        if (!exportEpubBtn) return;
         exportEpubBtn.disabled = true;
         const originalText = exportEpubBtn.innerHTML;
         exportEpubBtn.innerHTML = "<span>正在生成 EPUB...</span>";
 
         try {
-          const data = await fetchExportData();
+          const [data, { generateEpub }] = await Promise.all([
+            fetchExportData(),
+            import("../../lib/epub"),
+          ]);
           const epubBytes = generateEpub({
             title: data.title,
             author: data.author,
@@ -326,15 +325,18 @@ const bookStats = calculateBookStats(chapters);
         document.body.classList.remove("is-printing-full-book");
       });
 
-      // Full-Book Print / Save as PDF
+      // Full-Book Print / Save as PDF (lazy-loaded on click)
       printBtn?.addEventListener("click", async () => {
-        if (!printBtn || !printRoot) return;
+        if (!printRoot) return;
         printBtn.disabled = true;
         const originalText = printBtn.innerHTML;
         printBtn.innerHTML = "<span>正在排版全书...</span>";
 
         try {
-          const data = await fetchExportData();
+          const [data, { renderChapterPrintHtml }] = await Promise.all([
+            fetchExportData(),
+            import("../../lib/epub"),
+          ]);
           if (!printRendered) {
             const tocHtml = data.chapters
               .map((ch) => `<li>${escapeHtml(ch.title)}</li>`)

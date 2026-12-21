@@ -1,4 +1,5 @@
 ---
+import "../styles/search-modal.css";
 import Icon from "./Icon.astro";
 ---
 
@@ -47,26 +48,54 @@ import Icon from "./Icon.astro";
   </div>
 </dialog>
 
-<script is:inline define:vars={{ baseUrl: import.meta.env.BASE_URL }}>
+<script>
+  import { withBase } from "../lib/paths";
+  import type { SearchIndexItem } from "../pages/search-index.json";
+
+  interface IndexedSearchItem extends SearchIndexItem {
+    _titleLower: string;
+    _bookLower: string;
+    _authorLower: string;
+    _textLower: string;
+  }
+
+  interface SearchResult extends IndexedSearchItem {
+    score: number;
+    snippet: string;
+  }
+
   (() => {
-    let searchIndex = null;
+    const dialog = document.getElementById("search-dialog") as HTMLDialogElement | null;
+    const input = document.getElementById("search-input") as HTMLInputElement | null;
+    const resultsList = document.getElementById("search-results-list") as HTMLUListElement | null;
+    const emptyState = document.getElementById("search-empty-state") as HTMLElement | null;
+    const statusEl = document.getElementById("search-status") as HTMLElement | null;
+
+    if (!dialog || !input || !resultsList || !emptyState) return;
+
+    let searchIndex: IndexedSearchItem[] | null = null;
     let isLoading = false;
-    const dialog = document.getElementById("search-dialog");
-    const input = document.getElementById("search-input");
-    const resultsList = document.getElementById("search-results-list");
-    const emptyState = document.getElementById("search-empty-state");
-    const statusEl = document.getElementById("search-status");
     let activeIndex = -1;
-    let lastCompositionEndAt = null;
+    let lastCompositionEndAt: number | null = null;
 
     const loadIndex = async () => {
       if (searchIndex || isLoading) return;
       isLoading = true;
       try {
-        const url = (baseUrl.replace(/\/+$/, "") + "/search-index.json").replace(/^\/\//, "/");
-        const res = await fetch(url);
+        const res = await fetch(withBase("search-index.json"));
         if (res.ok) {
-          searchIndex = await res.json();
+          const raw: SearchIndexItem[] = await res.json();
+          // Pre-compute lowercased fields once on load instead of per keystroke
+          searchIndex = raw.map((item) => ({
+            ...item,
+            _titleLower: item.chapterTitle.toLowerCase(),
+            _bookLower: item.bookTitle.toLowerCase(),
+            _authorLower: item.bookAuthor.toLowerCase(),
+            _textLower: item.plainText.toLowerCase(),
+          }));
+          if (input.value.trim()) {
+            performSearch(input.value);
+          }
         }
       } catch (e) {
         console.error("Failed to load search index:", e);
@@ -77,46 +106,46 @@ import Icon from "./Icon.astro";
 
     const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
     const modKey = isMac ? "⌘K" : "Ctrl+K";
-    if (input) {
-      input.placeholder = `搜索全站图书、章节或段落文字... (${modKey} / /)`;
-    }
-    document.querySelectorAll("[data-search-open]").forEach((btn) => {
+    input.placeholder = `搜索全站图书、章节或段落文字... (${modKey} / /)`;
+    document.querySelectorAll<HTMLElement>("[data-search-open]").forEach((btn) => {
       btn.setAttribute("title", `全站搜索 (${modKey})`);
       btn.setAttribute("aria-label", `全站搜索 (${modKey})`);
     });
 
     const openSearch = () => {
-      if (!dialog) return;
       if (!dialog.open) dialog.showModal();
-      loadIndex();
-      input?.focus();
+      void loadIndex();
+      input.focus();
     };
 
     const closeSearch = () => {
-      if (!dialog) return;
       if (dialog.open) dialog.close();
-      if (input) {
-        input.value = "";
-        input.setAttribute("aria-expanded", "false");
-        input.removeAttribute("aria-activedescendant");
-      }
+      input.value = "";
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
       if (statusEl) statusEl.textContent = "";
       renderResults([]);
     };
 
-    const escapeHtml = (str) =>
-      str.replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    const escapeMap: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    const escapeHtml = (str: string) => str.replace(/[&<>"']/g, (m) => escapeMap[m] || m);
 
-    const highlightMatches = (text, query) => {
+    const highlightMatches = (text: string, query: string) => {
       const q = (query || "").trim();
-      if (!q) return escapeHtml(text || "");
+      const raw = text || "";
+      if (!q) return escapeHtml(raw);
       const safeQuery = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const regex = new RegExp(safeQuery, "gi");
 
       let html = "";
       let lastIndex = 0;
-      let match;
-      const raw = text || "";
+      let match: RegExpExecArray | null;
       while ((match = regex.exec(raw)) !== null) {
         html += escapeHtml(raw.slice(lastIndex, match.index));
         html += `<mark class="search-match">${escapeHtml(match[0])}</mark>`;
@@ -126,33 +155,32 @@ import Icon from "./Icon.astro";
       return html;
     };
 
-    const performSearch = (query) => {
+    const performSearch = (query: string) => {
       if (!searchIndex || !query.trim()) {
         renderResults([]);
         return;
       }
 
       const q = query.trim().toLowerCase();
-      const results = [];
+      const results: SearchResult[] = [];
 
       for (const item of searchIndex) {
         let score = 0;
         let snippet = item.excerpt;
 
-        const titleMatch = item.chapterTitle.toLowerCase().includes(q);
-        const bookMatch = item.bookTitle.toLowerCase().includes(q);
-        const authorMatch = item.bookAuthor.toLowerCase().includes(q);
-        const textIndex = item.plainText.toLowerCase().indexOf(q);
+        if (item._titleLower.includes(q)) score += 50;
+        if (item._bookLower.includes(q)) score += 30;
+        if (item._authorLower.includes(q)) score += 20;
 
-        if (titleMatch) score += 50;
-        if (bookMatch) score += 30;
-        if (authorMatch) score += 20;
-
+        const textIndex = item._textLower.indexOf(q);
         if (textIndex >= 0) {
           score += 10;
           const start = Math.max(0, textIndex - 35);
           const end = Math.min(item.plainText.length, textIndex + q.length + 65);
-          snippet = (start > 0 ? "..." : "") + item.plainText.slice(start, end) + (end < item.plainText.length ? "..." : "");
+          snippet =
+            (start > 0 ? "..." : "") +
+            item.plainText.slice(start, end) +
+            (end < item.plainText.length ? "..." : "");
         }
 
         if (score > 0) {
@@ -164,15 +192,14 @@ import Icon from "./Icon.astro";
       renderResults(results.slice(0, 15), q);
     };
 
-    const renderResults = (results, query = "") => {
-      if (!resultsList || !emptyState) return;
+    const renderResults = (results: SearchResult[], query = "") => {
       activeIndex = -1;
-      input?.removeAttribute("aria-activedescendant");
+      input.removeAttribute("aria-activedescendant");
 
       if (!results || results.length === 0) {
         resultsList.hidden = true;
         emptyState.hidden = false;
-        input?.setAttribute("aria-expanded", "false");
+        input.setAttribute("aria-expanded", "false");
         if (statusEl) {
           statusEl.textContent = query.trim() ? `未找到关于 ${query} 的内容` : "";
         }
@@ -189,14 +216,14 @@ import Icon from "./Icon.astro";
 
       emptyState.hidden = true;
       resultsList.hidden = false;
-      input?.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-expanded", "true");
       if (statusEl) {
         statusEl.textContent = `找到 ${results.length} 条相关章节结果`;
       }
 
       resultsList.innerHTML = results
         .map((item, index) => {
-          const href = (baseUrl.replace(/\/+$/, "") + `/read/${item.bookSlug}/${item.chapterSlug}/`).replace(/^\/\//, "/");
+          const href = withBase(`read/${item.bookSlug}/${item.chapterSlug}/`);
           const styleAttr = item.bookAccent ? ` style="--item-accent: ${escapeHtml(item.bookAccent)}"` : "";
           return `
             <li id="search-option-${index}" class="search-result-item" role="option" aria-selected="false" data-index="${index}" data-href="${href}">
@@ -216,9 +243,9 @@ import Icon from "./Icon.astro";
     };
 
     const updateActiveItem = () => {
-      const items = resultsList?.querySelectorAll(".search-result-item");
-      if (!items || items.length === 0) {
-        input?.removeAttribute("aria-activedescendant");
+      const items = resultsList.querySelectorAll<HTMLLIElement>(".search-result-item");
+      if (items.length === 0) {
+        input.removeAttribute("aria-activedescendant");
         return;
       }
       items.forEach((el, idx) => {
@@ -226,18 +253,19 @@ import Icon from "./Icon.astro";
         el.classList.toggle("is-active", isActive);
         el.setAttribute("aria-selected", String(isActive));
         if (isActive) {
-          input?.setAttribute("aria-activedescendant", el.id);
+          input.setAttribute("aria-activedescendant", el.id);
           el.scrollIntoView({ block: "nearest" });
         }
       });
       if (activeIndex < 0) {
-        input?.removeAttribute("aria-activedescendant");
+        input.removeAttribute("aria-activedescendant");
       }
     };
 
-    resultsList?.addEventListener("click", (e) => {
-      const item = e.target.closest?.(".search-result-item");
-      const href = item?.dataset?.href;
+    resultsList.addEventListener("click", (e) => {
+      const target = e.target as HTMLElement | null;
+      const item = target?.closest<HTMLLIElement>(".search-result-item");
+      const href = item?.dataset.href;
       if (!href) return;
       if (e.metaKey || e.ctrlKey) {
         window.open(href, "_blank", "noopener");
@@ -246,38 +274,39 @@ import Icon from "./Icon.astro";
       }
     });
 
-    resultsList?.addEventListener("auxclick", (e) => {
+    resultsList.addEventListener("auxclick", (e) => {
       if (e.button !== 1) return;
-      const item = e.target.closest?.(".search-result-item");
-      const href = item?.dataset?.href;
+      const target = e.target as HTMLElement | null;
+      const item = target?.closest<HTMLLIElement>(".search-result-item");
+      const href = item?.dataset.href;
       if (href) window.open(href, "_blank", "noopener");
     });
 
-    input?.addEventListener("compositionend", (e) => {
+    input.addEventListener("compositionend", (e) => {
       lastCompositionEndAt = e.timeStamp;
     });
 
     let debounceTimer = 0;
-    input?.addEventListener("input", (e) => {
+    input.addEventListener("input", () => {
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        performSearch(e.target.value);
+      debounceTimer = window.setTimeout(() => {
+        performSearch(input.value);
       }, 160);
     });
 
-    const isImeComposing = (e) =>
+    const isImeComposing = (e: KeyboardEvent) =>
       Boolean(e.isComposing) ||
       (lastCompositionEndAt !== null && Math.abs(e.timeStamp - lastCompositionEndAt) < 50);
 
-    input?.addEventListener("keydown", (e) => {
+    input.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
         closeSearch();
         return;
       }
 
-      const items = resultsList?.querySelectorAll(".search-result-item");
-      const count = items?.length || 0;
+      const items = resultsList.querySelectorAll<HTMLLIElement>(".search-result-item");
+      const count = items.length;
 
       if (e.key === "ArrowDown") {
         if (isImeComposing(e)) return;
@@ -295,55 +324,47 @@ import Icon from "./Icon.astro";
         }
       } else if (e.key === "Enter") {
         e.preventDefault();
-        if (isImeComposing(e)) {
-          return;
-        }
-        if (activeIndex >= 0 && items && items[activeIndex]) {
-          const href = items[activeIndex].dataset.href;
-          if (href) window.location.href = href;
-        } else if (items && items[0]) {
-          const href = items[0].dataset.href;
-          if (href) window.location.href = href;
-        }
+        if (isImeComposing(e)) return;
+        const selected = activeIndex >= 0 ? items[activeIndex] : items[0];
+        const href = selected?.dataset.href;
+        if (href) window.location.href = href;
       }
     });
 
-    document.querySelectorAll("[data-search-open]").forEach((btn) => {
+    document.querySelectorAll<HTMLElement>("[data-search-open]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         openSearch();
       });
     });
 
-    document.querySelectorAll("[data-search-close]").forEach((btn) => {
+    document.querySelectorAll<HTMLElement>("[data-search-close]").forEach((btn) => {
       btn.addEventListener("click", closeSearch);
     });
 
-    const isOutsideDialog = (e, dlg) => {
+    const isOutsideDialog = (e: PointerEvent, dlg: HTMLDialogElement) => {
       const r = dlg.getBoundingClientRect();
       return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     };
     let pressedOutside = false;
-    dialog?.addEventListener("pointerdown", (e) => {
+    dialog.addEventListener("pointerdown", (e) => {
       pressedOutside = isOutsideDialog(e, dialog);
     });
-    dialog?.addEventListener("pointerup", (e) => {
+    dialog.addEventListener("pointerup", (e) => {
       if (pressedOutside && isOutsideDialog(e, dialog)) {
         closeSearch();
       }
     });
 
     document.addEventListener("keydown", (e) => {
+      const activeTag = document.activeElement?.tagName || "";
       if (
         (e.key === "k" && (e.metaKey || e.ctrlKey)) ||
-        (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName))
+        (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(activeTag))
       ) {
         e.preventDefault();
-        if (dialog?.open) {
-          closeSearch();
-        } else {
-          openSearch();
-        }
+        if (dialog.open) closeSearch();
+        else openSearch();
       }
     });
   })();

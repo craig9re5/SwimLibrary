@@ -1,6 +1,6 @@
 ---
 import { Image } from "astro:assets";
-import swimCover from "../assets/images/swim-cover.png";
+import swimCover from "../assets/images/swim-cover.webp";
 import Icon from "./Icon.astro";
 
 interface LyricLine {
@@ -31,10 +31,10 @@ const initialLyricId = `swim-lyric-${initialLyricIndex + 1}`;
       class="swim-scene__backdrop-image"
       src={swimCover}
       alt=""
-      widths={[640, 960, 1280]}
-      sizes="100vw"
+      widths={[240, 360]}
+      sizes="360px"
       format="webp"
-      quality={48}
+      quality={42}
       loading="eager"
       decoding="async"
     />
@@ -363,7 +363,7 @@ const initialLyricId = `swim-lyric-${initialLyricIndex + 1}`;
   .swim-cover__frame {
     position: relative;
     overflow: hidden;
-    aspect-ratio: 3344 / 1882;
+    aspect-ratio: 1920 / 1081;
     border-radius: clamp(14px, 1.4vw, 24px);
     background: #063fc6;
     box-shadow:
@@ -635,12 +635,12 @@ const initialLyricId = `swim-lyric-${initialLyricIndex + 1}`;
 
   @keyframes backdrop-settle {
     from {
-      filter: blur(62px) saturate(1.06) brightness(0.34);
-      transform: scale(1.16);
+      opacity: 0.65;
+      transform: scale(1.15);
     }
 
     to {
-      filter: blur(46px) saturate(1.18) brightness(0.48);
+      opacity: 1;
       transform: scale(1.1);
     }
   }
