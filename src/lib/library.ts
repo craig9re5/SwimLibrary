@@ -13,11 +13,6 @@ export interface BookWithChapters {
   chapters: ChapterEntry[];
 }
 
-export interface AdjacentChapters {
-  previous: ChapterEntry | undefined;
-  next: ChapterEntry | undefined;
-}
-
 const compareBooksByUpdated = (a: BookEntry, b: BookEntry) =>
   b.data.updated.getTime() - a.data.updated.getTime() ||
   a.data.title.localeCompare(b.data.title, "zh-CN");
@@ -25,10 +20,39 @@ const compareBooksByUpdated = (a: BookEntry, b: BookEntry) =>
 const compareChapters = (a: ChapterEntry, b: ChapterEntry) =>
   a.data.order - b.data.order || a.id.localeCompare(b.id);
 
+let booksPromise: Promise<BookEntry[]> | undefined;
+let chaptersByBookPromise: Promise<Map<string, ChapterEntry[]>> | undefined;
+
+function loadSortedBooks(): Promise<BookEntry[]> {
+  if (!booksPromise) {
+    booksPromise = getCollection("books").then((books) =>
+      [...books].sort(compareBooksByUpdated),
+    );
+  }
+  return booksPromise;
+}
+
+function loadChaptersByBook(): Promise<Map<string, ChapterEntry[]>> {
+  if (!chaptersByBookPromise) {
+    chaptersByBookPromise = getCollection("chapters").then((chapters) => {
+      const grouped = new Map<string, ChapterEntry[]>();
+      for (const chapter of chapters) {
+        const list = grouped.get(chapter.data.book);
+        if (list) list.push(chapter);
+        else grouped.set(chapter.data.book, [chapter]);
+      }
+      for (const list of grouped.values()) {
+        list.sort(compareChapters);
+      }
+      return grouped;
+    });
+  }
+  return chaptersByBookPromise;
+}
+
 /** Return every book, newest update first. Optionally cap the result length. */
 export async function getBooksByUpdated(limit?: number): Promise<BookEntry[]> {
-  const books = (await getCollection("books")).sort(compareBooksByUpdated);
-
+  const books = await loadSortedBooks();
   if (limit === undefined) return books;
   return books.slice(0, Math.max(0, Math.trunc(limit)));
 }
@@ -43,41 +67,23 @@ export async function getBookBySlug(
   return getEntry("books", slug);
 }
 
-/** Return all featured books, with the most recently updated one first. */
-export async function getFeaturedBooks(): Promise<BookEntry[]> {
-  const books = await getBooksByUpdated();
-  return books.filter((book) => book.data.featured);
-}
-
 /** Return the lead featured book used by the library home page. */
 export async function getFeaturedBook(): Promise<BookEntry | undefined> {
-  const [featuredBook] = await getFeaturedBooks();
-  return featuredBook;
+  const books = await getBooksByUpdated();
+  return books.find((book) => book.data.featured);
 }
 
 /** Return the chapters for a book in their declared reading order. */
 export async function getChaptersByBookSlug(
   bookSlug: string,
 ): Promise<ChapterEntry[]> {
-  const chapters = await getCollection(
-    "chapters",
-    ({ data }) => data.book === bookSlug,
-  );
-
-  return chapters.sort(compareChapters);
+  const grouped = await loadChaptersByBook();
+  return grouped.get(bookSlug) ?? [];
 }
 
 /** Extract the route-safe chapter slug from a chapter collection entry. */
 export function getChapterSlug(chapter: ChapterEntry): string {
   return chapter.id.split("/").at(-1) ?? chapter.id;
-}
-
-/** Look up one chapter by its parent book slug and chapter slug. */
-export async function getChapterBySlug(
-  bookSlug: string,
-  chapterSlug: string,
-): Promise<ChapterEntry | undefined> {
-  return getEntry("chapters", `${bookSlug}/${chapterSlug}`);
 }
 
 /** Load a book and its ordered table of contents together. */
@@ -91,24 +97,6 @@ export async function getBookWithChapters(
 
   if (!book) return undefined;
   return { book, chapters };
-}
-
-/** Resolve the previous and next chapter for reader navigation. */
-export async function getAdjacentChapters(
-  bookSlug: string,
-  chapterSlug: string,
-): Promise<AdjacentChapters> {
-  const chapters = await getChaptersByBookSlug(bookSlug);
-  const currentIndex = chapters.findIndex(
-    (chapter) => getChapterSlug(chapter) === chapterSlug,
-  );
-
-  if (currentIndex < 0) return { previous: undefined, next: undefined };
-
-  return {
-    previous: chapters[currentIndex - 1],
-    next: chapters[currentIndex + 1],
-  };
 }
 
 /** Calculate aggregate word count and reading stats for an entire book */
@@ -136,4 +124,3 @@ export function calculateBookStats(chapters: ChapterEntry[]) {
     estimatedHours,
   };
 }
-

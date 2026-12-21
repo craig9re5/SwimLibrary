@@ -1,4 +1,5 @@
 ---
+import "../styles/home.css";
 import BookCard from "../components/BookCard.astro";
 import BookCover from "../components/BookCover.astro";
 import Icon from "../components/Icon.astro";
@@ -198,61 +199,65 @@ const visualBooks = [
     </section>
   </main>
 
-  <script is:inline define:vars={{ baseUrl: import.meta.env.BASE_URL }}>
+  <script>
+    import { withBase } from "../lib/paths";
+    import { STORAGE_KEYS, readStorageJson, type StoredProgress } from "../lib/storage";
+
     (() => {
-      const progressKey = "shiyue-progress";
-      const favoritesKey = "shiyue-favorites";
-      const cards = Array.from(document.querySelectorAll("[data-book-card]"));
-      const search = document.querySelector("[data-library-search]");
-      const empty = document.querySelector("[data-library-empty]");
-      const resultCount = document.querySelector("[data-result-count]");
-      const filters = Array.from(document.querySelectorAll("[data-filter]"));
-      const resetButton = document.querySelector("[data-library-reset]");
+      const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-book-card]"));
+      const search = document.querySelector<HTMLInputElement>("[data-library-search]");
+      const empty = document.querySelector<HTMLElement>("[data-library-empty]");
+      const resultCount = document.querySelector<HTMLElement>("[data-result-count]");
+      const filters = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-filter]"));
+      const resetButton = document.querySelector<HTMLButtonElement>("[data-library-reset]");
+
+      if (!search || !empty || !resultCount || !resetButton) return;
+
       let activeFilter = "all";
 
-      const readJson = (key, fallback) => {
-        const raw = localStorage.getItem(key);
-        if (!raw) return fallback;
-        try {
-          return JSON.parse(raw) ?? fallback;
-        } catch {
-          return fallback;
-        }
-      };
-
-      const progress = readJson(progressKey, {});
-      const favorites = new Set(readJson(favoritesKey, []));
+      const progress = readStorageJson<StoredProgress>(STORAGE_KEYS.PROGRESS, {});
+      const favorites = new Set<string>(readStorageJson<string[]>(STORAGE_KEYS.FAVORITES, []));
       const latest = Object.values(progress)
         .filter((item) => item && item.href)
         .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
 
       if (latest) {
-        document.querySelector("[data-continue-section]").hidden = false;
-        const card = document.querySelector("[data-continue-card]");
-        const heroLink = document.querySelector("[data-hero-continue]");
-        const href = baseUrl + String(latest.href).replace(/^\/+/, "");
-        card.dataset.visible = "true";
-        card.querySelector("[data-continue-title]").textContent = latest.bookTitle;
-        card.querySelector("[data-continue-meta]").textContent =
-          latest.chapterTitle + " · 已读 " + Math.round(latest.progress || 0) + "%";
-        card.querySelector("[data-continue-progress]").style.setProperty(
-          "--progress",
-          (latest.progress || 0) + "%",
-        );
-        card.querySelector("[data-continue-link]").href = href;
-        heroLink.href = href;
-        heroLink.hidden = false;
+        const continueSection = document.querySelector<HTMLElement>("[data-continue-section]");
+        const card = document.querySelector<HTMLElement>("[data-continue-card]");
+        const heroLink = document.querySelector<HTMLAnchorElement>("[data-hero-continue]");
+        const href = withBase(latest.href);
+
+        if (continueSection) continueSection.hidden = false;
+        if (card) {
+          card.dataset.visible = "true";
+          const titleEl = card.querySelector("[data-continue-title]");
+          const metaEl = card.querySelector("[data-continue-meta]");
+          const progressBar = card.querySelector<HTMLElement>("[data-continue-progress]");
+          const linkEl = card.querySelector<HTMLAnchorElement>("[data-continue-link]");
+          if (titleEl) titleEl.textContent = latest.bookTitle;
+          if (metaEl) {
+            metaEl.textContent = `${latest.chapterTitle} · 已读 ${Math.round(latest.progress || 0)}%`;
+          }
+          progressBar?.style.setProperty("--progress", `${latest.progress || 0}%`);
+          if (linkEl) linkEl.href = href;
+        }
+        if (heroLink) {
+          heroLink.href = href;
+          heroLink.hidden = false;
+        }
       }
 
       cards.forEach((card) => {
-        const item = progress[card.dataset.bookSlug];
+        const slug = card.dataset.bookSlug;
+        if (!slug) return;
+        const item = progress[slug];
         if (!item) return;
         const value = Math.round(item.progress || 0);
         card.dataset.hasProgress = "true";
-        const progressEl = card.querySelector(".book-card__progress");
-        if (progressEl) progressEl.setAttribute("aria-valuenow", String(value));
-        card.querySelector("[data-card-progress]").style.setProperty("--progress", value + "%");
-        card.querySelector("[data-card-progress-value]").textContent = value + "%";
+        card.querySelector(".book-card__progress")?.setAttribute("aria-valuenow", String(value));
+        card.querySelector<HTMLElement>("[data-card-progress]")?.style.setProperty("--progress", `${value}%`);
+        const valueEl = card.querySelector("[data-card-progress-value]");
+        if (valueEl) valueEl.textContent = `${value}%`;
       });
 
       const applyFilters = () => {
@@ -260,23 +265,25 @@ const visualBooks = [
         let visible = 0;
 
         cards.forEach((card) => {
-          const matchesQuery = !query || card.dataset.searchText.includes(query);
+          const searchText = card.dataset.searchText || "";
+          const slug = card.dataset.bookSlug || "";
+          const matchesQuery = !query || searchText.includes(query);
           const matchesFilter =
             activeFilter === "all" ||
-            (activeFilter === "favorites" && favorites.has(card.dataset.bookSlug)) ||
+            (activeFilter === "favorites" && favorites.has(slug)) ||
             card.dataset.category === activeFilter;
           card.hidden = !(matchesQuery && matchesFilter);
           if (!card.hidden) visible += 1;
         });
 
-        resultCount.textContent = "显示 " + visible + " 本";
+        resultCount.textContent = `显示 ${visible} 本`;
         empty.dataset.visible = String(visible === 0);
       };
 
       search.addEventListener("input", applyFilters);
       filters.forEach((button) => {
         button.addEventListener("click", () => {
-          activeFilter = button.dataset.filter;
+          activeFilter = button.dataset.filter || "all";
           filters.forEach((item) =>
             item.setAttribute("aria-pressed", String(item === button)),
           );
@@ -292,23 +299,6 @@ const visualBooks = [
         );
         applyFilters();
         search.focus();
-      });
-
-      const handleSearchHash = () => {
-        if (window.location.hash === "#library-search" && search) {
-          search.focus();
-        }
-      };
-
-      window.addEventListener("hashchange", handleSearchHash);
-      if (window.location.hash === "#library-search") {
-        setTimeout(handleSearchHash, 100);
-      }
-
-      document.querySelectorAll('a[href*="#library-search"]').forEach((link) => {
-        link.addEventListener("click", () => {
-          setTimeout(() => search?.focus(), 80);
-        });
       });
     })();
   </script>
